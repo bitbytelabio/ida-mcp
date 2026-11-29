@@ -17,7 +17,15 @@ import {
   type ExtensionContext,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+
+// Plain rows object instead of a pi-tui component: omp dropped
+// @earendil-works/pi-tui and accepts `{ render(width): string[] }` from
+// renderers, which Pi's Component interface also satisfies.
+type Rows = { render(width: number): string[]; invalidate(): void };
+const textRows = (text: string): Rows => ({
+  render: () => text.split("\n"),
+  invalidate() {},
+});
 
 const PACKAGE_ROOT = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_VERSION = (
@@ -99,7 +107,7 @@ function renderToolCall(
   args: Record<string, unknown> | undefined,
   theme: Theme,
   expanded: boolean,
-): Text {
+): Rows {
   let text = theme.fg("toolTitle", theme.bold(toolName));
   const mcpToolName = toolName.startsWith("ida_")
     ? toolName.slice(4)
@@ -121,14 +129,14 @@ function renderToolCall(
         theme.fg("muted", `\n... (${remaining} more lines,`) +
         ` ${keyHint("app.tools.expand", "to expand")}${theme.fg("muted", ")")}`;
     }
-    return new Text(text, 0, 0);
+    return textRows(text);
   }
 
   const serialized = args ? JSON.stringify(args, null, 2) : undefined;
   if (serialized && serialized !== "{}") {
     text += `\n\n${theme.fg("toolOutput", serialized)}`;
   }
-  return new Text(text, 0, 0);
+  return textRows(text);
 }
 
 export default function idaMcp(pi: ExtensionAPI) {
