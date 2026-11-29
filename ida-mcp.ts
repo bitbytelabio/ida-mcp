@@ -11,12 +11,17 @@ import {
   DEFAULT_MAX_LINES,
   formatSize,
   highlightCode,
-  keyHint,
   truncateHead,
   type ExtensionAPI,
   type ExtensionContext,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
+import * as piCodingAgent from "@earendil-works/pi-coding-agent";
+
+// omp's pi-coding-agent shim has no keyHint; a named import would fail to load.
+const keyHint: (action: string, description: string) => string =
+  (piCodingAgent as { keyHint?: (a: string, d: string) => string }).keyHint ??
+  ((_action, description) => `ctrl+o ${description}`);
 
 // Plain rows object instead of a pi-tui component: omp dropped
 // @earendil-works/pi-tui and accepts `{ render(width): string[] }` from
