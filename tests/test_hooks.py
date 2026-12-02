@@ -167,7 +167,7 @@ def test_hook_replaces_incoming_session_path(
         updated = response["modifiedArgs"]
     else:
         updated = response["hookSpecificOutput"]["updatedInput"]
-    expected = dict(preserved)
+    expected: dict[str, object] = dict(preserved)
     if reported_path:
         expected[key] = (
             str(tmp_path / "session-state" / reported_path / "events.jsonl")

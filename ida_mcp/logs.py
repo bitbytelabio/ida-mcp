@@ -12,7 +12,7 @@ import sys
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -692,7 +692,7 @@ def _extract_log_archive(archive_path: Path, root: Path) -> LogArchiveView:
 
 
 @contextmanager
-def open_log_archive(path: Path) -> Iterator[LogArchiveView]:
+def open_log_archive(path: Path) -> Generator[LogArchiveView]:
     """Validate and extract a log archive for the duration of the context."""
 
     archive_path = _canonical_file(path, label="log archive")
