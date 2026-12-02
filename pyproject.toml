@@ -21,9 +21,9 @@ ida-mcp = "ida_mcp.cli:main"
 
 [dependency-groups]
 dev = [
-    "pytest>=9.0.3",
-    "ruff>=0.12.0",
-    "ty>=0.0.83",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "ty>=1.0.0",
 ]
 
 [build-system]
