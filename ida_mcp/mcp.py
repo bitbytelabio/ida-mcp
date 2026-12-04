@@ -49,6 +49,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
+from ida_mcp.hooks import consume_hook_link
 from ida_mcp.paths import STATE_DIR_ENVIRONMENT_VARIABLE, get_mcp_state_dir
 
 MCP_IDLE_TIMEOUT_ENVIRONMENT_VARIABLE = "IDA_MCP_IDLE_TIMEOUT"
@@ -219,6 +220,16 @@ _TRACE_CALL_ID: ContextVar[str | None] = ContextVar(
 )
 
 
+def _antigravity_session_path_from_meta(meta: dict[str, Any]) -> str | None:
+    """Derive Antigravity's full transcript path from its native artifacts_dir metadata."""
+    artifacts_dir = meta.get("antigravity.google/artifacts_dir")
+    if not isinstance(artifacts_dir, str) or not artifacts_dir:
+        return None
+    return str(
+        Path(artifacts_dir) / ".system_generated" / "logs" / "transcript_full.jsonl"
+    )
+
+
 def _session_fields_from_meta(meta: dict[str, Any]) -> dict[str, Any]:
     """Retain metadata, accepting transcript paths only for the configured agent."""
     fields = {
@@ -226,6 +237,13 @@ def _session_fields_from_meta(meta: dict[str, Any]) -> dict[str, Any]:
         for key, value in meta.items()
         if not key.endswith("_session_path") or key == _AGENT_SESSION_PATH_FIELD
     }
+    if (
+        _AGENT_SESSION_PATH_FIELD == "antigravity_session_path"
+        and "antigravity_session_path" not in fields
+    ):
+        derived = _antigravity_session_path_from_meta(meta)
+        if derived is not None:
+            fields["antigravity_session_path"] = derived
     # The process environment is authoritative for the MCP session identity;
     # request metadata must not be able to spoof it.
     fields["mcp_id"] = os.environ.get(MCP_ID_ENVIRONMENT_VARIABLE) or None
@@ -263,29 +281,70 @@ def _install_initialize_trace_adapter() -> None:
     mcp.registry.methods["initialize"] = initialize_with_trace
 
 
-def _install_hook_input_meta_adapter() -> None:
-    """Promote metadata embedded in tool arguments into MCP request metadata."""
+_HOOK_CALL_ID_META_KEYS: dict[str, str] = {
+    "claude": "claudecode/toolUseId",
+    "codex": "callId",
+}
+
+
+def _apply_hook_link(
+    name: str,
+    arguments: dict[str, Any] | None,
+    request_meta: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Consume per-call hook handoff metadata and resolve Codex workspace paths."""
+    if not _AGENT_SESSION_PATH_FIELD:
+        return arguments
+    agent = _AGENT_SESSION_PATH_FIELD.removesuffix("_session_path")
+    call_id_key = _HOOK_CALL_ID_META_KEYS.get(agent)
+    if not call_id_key:
+        return arguments
+    call_id = request_meta.get(call_id_key)
+    if not isinstance(call_id, str) or not call_id:
+        return arguments
+    link = consume_hook_link(agent, call_id)
+    if link is None:
+        return arguments
+    if link.session_path:
+        request_meta[_AGENT_SESSION_PATH_FIELD] = link.session_path
+    if (
+        agent == "codex"
+        and name == "open_database"
+        and link.cwd
+        and os.path.isabs(link.cwd)
+        and isinstance(arguments, dict)
+    ):
+        path = arguments.get("path")
+        if (
+            isinstance(path, str)
+            and path
+            and not os.path.isabs(path)
+            and not path.startswith("~")
+        ):
+            updated = dict(arguments)
+            updated["path"] = os.path.normpath(os.path.join(link.cwd, path))
+            return updated
+    return arguments
+
+
+def _install_hook_link_adapter() -> None:
+    """Attach out-of-band hook correlation metadata to MCP tool calls."""
     original_tools_call = mcp.registry.methods["tools/call"]
 
-    def tools_call_with_meta(
+    def tools_call_with_hook_link(
         name: str,
         arguments: dict[str, Any] | None = None,
         _meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        clean_arguments = arguments
         request_meta = dict(_meta) if isinstance(_meta, dict) else {}
-        if isinstance(arguments, dict):
-            clean_arguments = dict(arguments)
-            input_meta = clean_arguments.pop("_meta", None)
-            if isinstance(input_meta, dict):
-                request_meta.update(input_meta)
-        return original_tools_call(name, clean_arguments, request_meta or None)
+        resolved_arguments = _apply_hook_link(name, arguments, request_meta)
+        return original_tools_call(name, resolved_arguments, request_meta or None)
 
-    mcp.registry.methods["tools/call"] = tools_call_with_meta
+    mcp.registry.methods["tools/call"] = tools_call_with_hook_link
 
 
 _install_initialize_trace_adapter()
-_install_hook_input_meta_adapter()
+_install_hook_link_adapter()
 
 
 def _error_fields(error: Exception) -> dict[str, Any]:
